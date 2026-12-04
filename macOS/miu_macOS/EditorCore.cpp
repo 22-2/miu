@@ -22,6 +22,8 @@
 #else
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/mman.h>
+#include "EditorCorePosix.h"
 #endif
 
 #if defined(__AVX2__)
@@ -30,7 +32,7 @@
 #include <arm_neon.h>
 #endif
 
-const std::wstring APP_VERSION = L"v1.0.56";
+const std::wstring APP_VERSION = L"v1.0.58";
 const std::wstring APP_TITLE = L"miu";
 
 using MiuCore::SanitizeUtf8;
@@ -250,6 +252,7 @@ static std::string Utf8ToLocal(const std::string& utf8, CFStringEncoding encodin
 }
 #else
 // Cross-platform Windows implementation for automated test suite
+#if defined(_WIN32)
 std::string WToUTF8(const std::wstring& w) {
     if (w.empty()) return "";
     int sz = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -268,6 +271,7 @@ std::wstring UTF8ToW(const std::string& s) {
     return res;
 }
 
+#endif
 static uint32_t MapCedEncodingToWinCodePage(Encoding enc) {
     switch (enc) {
         case JAPANESE_SHIFT_JIS:
@@ -282,7 +286,9 @@ static uint32_t MapCedEncodingToWinCodePage(Encoding enc) {
         case CHINESE_GB:
         case GBK:
         case HZ_GB_2312:
-        case ISO_2022_CN:          return 936;
+        case ISO_2022_CN:
+        // CED can classify mixed two/four-byte GB18030 text as GBK. Match the
+        // Apple decoder's GB18030 superset so supplementary characters survive.
         case GB18030:              return 54936;
         case CHINESE_BIG5:
         case CHINESE_BIG5_CP950:
@@ -316,10 +322,11 @@ static uint32_t MapCedEncodingToWinCodePage(Encoding enc) {
         case ISO_8859_13:          return 28603;
         case MSFT_CP874:
         case ISO_8859_11:          return 874;
-        default:                   return CP_UTF8;
+        default:                   return 65001;
     }
 }
 
+#if defined(_WIN32)
 static std::string LocalToUtf8(const char* data, size_t len, uint32_t codePage) {
     if (len == 0) return "";
     if (codePage == CP_UTF8) return SanitizeUtf8(data, len);
@@ -359,7 +366,9 @@ static std::string Utf8ToLocal(const std::string& utf8, uint32_t codePage, bool*
     SetLastError(0);
     int sz = WideCharToMultiByte(codePage, flags, w.data(), (int)w.size(), nullptr, 0, nullptr, &usedDefault);
     bool supportsUsedDefault = true;
-    if (sz <= 0 && GetLastError() == ERROR_INVALID_FLAGS) {
+    const DWORD conversionError = sz <= 0 ? GetLastError() : ERROR_SUCCESS;
+    // Stateful encodings can reject the default-character pointer before checking flags.
+    if (sz <= 0 && (conversionError == ERROR_INVALID_FLAGS || conversionError == ERROR_INVALID_PARAMETER)) {
         supportsUsedDefault = false;
         flags = 0;
         sz = WideCharToMultiByte(codePage, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -370,7 +379,11 @@ static std::string Utf8ToLocal(const std::string& utf8, uint32_t codePage, bool*
     }
     std::string res((size_t)sz, '\0');
     usedDefault = FALSE;
-    WideCharToMultiByte(codePage, flags, w.data(), (int)w.size(), res.data(), sz, nullptr, supportsUsedDefault ? &usedDefault : nullptr);
+    if (WideCharToMultiByte(codePage, flags, w.data(), (int)w.size(), res.data(), sz,
+                            nullptr, supportsUsedDefault ? &usedDefault : nullptr) != sz) {
+        if (outLossless) *outLossless = false;
+        return "";
+    }
     if (outLossless) {
         if (!validUtf8) {
             *outLossless = false;
@@ -383,10 +396,11 @@ static std::string Utf8ToLocal(const std::string& utf8, uint32_t codePage, bool*
     return res;
 }
 #endif
+#endif
 
 bool MappedFile::open(const char* path) {
     close();
-#if defined(__APPLE__)
+#if !defined(_WIN32)
     if (!path || !*path) return false;
     int openFlags = O_RDONLY | O_NONBLOCK;
 #ifdef O_CLOEXEC
@@ -524,7 +538,7 @@ bool MappedFile::open(const char* path) {
 }
 
 void MappedFile::close() {
-#if defined(__APPLE__)
+#if !defined(_WIN32)
     if (!winFallbackBuf.empty()) {
         winFallbackBuf.clear();
         winFallbackBuf.shrink_to_fit();
@@ -862,9 +876,11 @@ void Editor::performDragMove(size_t targetPos) {
     pt.insert(adjustedTarget, combined);
     batch.ops.push_back({ EditOp::Insert, adjustedTarget, combined });
     size_t newEnd = adjustedTarget + combined.size();
-    rebuildLineStarts();
     cursors.clear();
-    cursors.push_back({ newEnd, adjustedTarget, getXFromPos(newEnd), getXFromPos(adjustedTarget), false, false });
+    cursors.push_back({ newEnd, adjustedTarget, 0.0f, 0.0f, false, false });
+    rebuildLineStarts();
+    cursors[0].desiredX = getXFromPos(cursors[0].head);
+    cursors[0].originalAnchorX = getXFromPos(cursors[0].anchor);
     batch.afterCursors = cursors;
     undo.push(batch);
     applyBatchToEmmetTabstops(batch);
@@ -1119,11 +1135,15 @@ void Editor::insertRectangularBlock(const std::string& text) {
         float finalX = getXInLine(li, p);
         cursors.push_back({ p, p, finalX, finalX, false, false });
     }
+    rebuildLineStarts();
+    for (auto& c : cursors) {
+        c.desiredX = getXFromPos(c.head);
+        c.originalAnchorX = c.desiredX;
+    }
     if (!batch.ops.empty()) {
         batch.afterCursors = cursors;
         undo.push(batch);
     }
-    rebuildLineStarts();
     ensureCaretVisible();
     updateDirtyFlag();
     if (cbUpdatePreview && showPreview) cbUpdatePreview();
@@ -2135,6 +2155,11 @@ bool Editor::canFastAdjustLineStarts(const std::string& s) const {
 
 void Editor::adjustLineStartsSingleLine(size_t editPos, ptrdiff_t delta) {
     if (lineStarts.empty() || delta == 0) return;
+    const size_t docLen = pt.length();
+    for (auto& c : cursors) {
+        if (c.head > 0 && c.head < docLen && pt.charAt(c.head - 1) == '\r' && pt.charAt(c.head) == '\n') c.head--;
+        if (c.anchor > 0 && c.anchor < docLen && pt.charAt(c.anchor - 1) == '\r' && pt.charAt(c.anchor) == '\n') c.anchor--;
+    }
     int li = getLineIdx(editPos);
     for (size_t i = (size_t)li + 1; i < lineStarts.size(); ++i) {
         lineStarts[i] = (size_t)((ptrdiff_t)lineStarts[i] + delta);
@@ -3317,10 +3342,12 @@ void Editor::replaceNext() {
             pt.insert(start, replacement);
             batch.ops.push_back({ EditOp::Insert, start, replacement });
         }
-        rebuildLineStarts();
         cursors.clear();
         size_t newEnd = start + replacement.size();
-        cursors.push_back({ newEnd, start, getXFromPos(newEnd), getXFromPos(start), false, false });
+        cursors.push_back({ newEnd, start, 0.0f, 0.0f, false, false });
+        rebuildLineStarts();
+        cursors[0].desiredX = getXFromPos(cursors[0].head);
+        cursors[0].originalAnchorX = getXFromPos(cursors[0].anchor);
         batch.afterCursors = cursors;
         undo.push(batch);
         ensureCaretVisible();
@@ -3466,9 +3493,11 @@ void Editor::replaceAll() {
         pt.insert(0, newContent);
         batch.ops.push_back({ EditOp::Insert, 0, newContent });
     }
-    rebuildLineStarts();
     cursors.clear();
-    cursors.push_back({ lastReplaceEnd, lastReplaceStart, getXFromPos(lastReplaceEnd), getXFromPos(lastReplaceStart), false, false });
+    cursors.push_back({ lastReplaceEnd, lastReplaceStart, 0.0f, 0.0f, false, false });
+    rebuildLineStarts();
+    cursors[0].desiredX = getXFromPos(cursors[0].head);
+    cursors[0].originalAnchorX = getXFromPos(cursors[0].anchor);
     batch.afterCursors = cursors;
     undo.push(batch);
     ensureCaretVisible();
@@ -3580,6 +3609,11 @@ void Editor::updateFont(float s) {
 }
 
 void Editor::rebuildLineStarts() {
+    const size_t docLen = pt.length();
+    for (auto& c : cursors) {
+        if (c.head > 0 && c.head < docLen && pt.charAt(c.head - 1) == '\r' && pt.charAt(c.head) == '\n') c.head--;
+        if (c.anchor > 0 && c.anchor < docLen && pt.charAt(c.anchor - 1) == '\r' && pt.charAt(c.anchor) == '\n') c.anchor--;
+    }
     int maxIdx = 0;
     MiuCore::scanPieceTableLineStartsSIMD(pt, lineStarts, maxLineBytes, maxIdx);
     maxLineBytesIdx = std::max(0, maxIdx);
@@ -4101,6 +4135,7 @@ void Editor::insertAtCursors(const std::string& t) {
         c.isVirtual = false;
         c.affinity = false;
     }
+    mergeCursors();
     if (!b.ops.empty()) {
         b.afterCursors = cursors;
         undo.push(b);
@@ -4305,6 +4340,58 @@ void Editor::jumpToFileEdge(bool start, bool select) {
     updateScrollBars();
     updateDirtyFlag();
     if (cbNeedsDisplay) cbNeedsDisplay();
+}
+
+void Editor::prepareCommandPalette() {
+    commandPalette.available = 0;
+    if (!undo.undoStack.empty()) commandPalette.available |= MiuCore::NeedsUndo;
+    if (!undo.redoStack.empty()) commandPalette.available |= MiuCore::NeedsRedo;
+    for (const auto& c : cursors) if (c.hasSelection()) { commandPalette.available |= MiuCore::NeedsSelection; break; }
+    commandPalette.search("");
+}
+
+bool Editor::executePaletteCommand(MiuCore::CommandId id, int targetLine) {
+    using MiuCore::CommandId;
+    if (!MiuCore::commandDescriptor(id)) return false;
+    if (id == CommandId::GoToLine && targetLine > 0) {
+        if (lineStarts.empty()) return false;
+        size_t li = std::min(static_cast<size_t>(targetLine - 1), lineStarts.size() - 1);
+        rollbackPadding(); isRectSelecting = false;
+        cursors.assign(1, Cursor{lineStarts[li], lineStarts[li]});
+        ensureCaretVisible();
+    } else if (cbPaletteAction && cbPaletteAction(id)) {
+        // Native host owns file dialogs, search UI, and platform actions.
+    } else switch (id) {
+    case CommandId::Undo: performUndo(); break;
+    case CommandId::Redo: performRedo(); break;
+    case CommandId::Cut: cutToClipboard(); break;
+    case CommandId::Copy: copyToClipboard(); break;
+    case CommandId::Paste: pasteFromClipboard(); break;
+    case CommandId::SelectAll: selectAll(); break;
+    case CommandId::WordWrap: toggleWordWrap(); break;
+    case CommandId::Preview: togglePreview(); break;
+    case CommandId::Comment: toggleComment(); break;
+    case CommandId::Uppercase: convertSelectedText(true); break;
+    case CommandId::Lowercase: convertSelectedText(false); break;
+    case CommandId::JoinLines:
+    case CommandId::TrimWhitespace:
+        rollbackPadding(); isRectSelecting = false; activeEmmetSession.active = false;
+        if (MiuCore::applyPaletteLineTransform(pt, cursors, undo, lineStarts, id == CommandId::JoinLines)) {
+            rebuildLineStarts();
+            for (auto& c : cursors) { c.desiredX = getXFromPos(c.head); c.originalAnchorX = getXFromPos(c.anchor); }
+            updateDirtyFlag(); updateScrollBars(); ensureCaretVisible();
+            if (cbUpdatePreview && showPreview) cbUpdatePreview();
+        }
+        break;
+    case CommandId::ZoomIn: updateFont(currentFontSize + 1); break;
+    case CommandId::ZoomOut: updateFont(std::max(6.0f, currentFontSize - 1)); break;
+    case CommandId::ZoomReset: updateFont(14); break;
+    case CommandId::Help: showHelpPopup = true; break;
+    default: return false;
+    }
+    commandPalette.remember(id);
+    if (cbNeedsDisplay) cbNeedsDisplay();
+    return true;
 }
 
 void Editor::convertSelectedText(bool toUpper) {
@@ -5328,12 +5415,21 @@ std::string Editor::getAppSupportDir() const {
     std::string dir = appSupDir + "/miu";
     mkdir(dir.c_str(), 0755);
     return dir;
-#else
+#elif defined(_WIN32)
     char tmpPath[MAX_PATH] = { 0 };
     GetTempPathA(MAX_PATH, tmpPath);
     std::string dir = std::string(tmpPath) + "miu_appdata";
     _mkdir(dir.c_str());
     return dir;
+#else
+    const char* xdg = getenv("XDG_DATA_HOME");
+    const char* userHome = getenv("HOME");
+    std::filesystem::path base = xdg && *xdg ? xdg :
+        (userHome && *userHome ? std::string(userHome) + "/.local/share" : "/tmp");
+    auto dir = base / "miu";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir.string();
 #endif
 }
 

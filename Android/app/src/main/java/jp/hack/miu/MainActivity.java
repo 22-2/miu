@@ -68,6 +68,73 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class MainActivity extends NativeActivity {
+    public native String[] cmdPaletteCatalog();
+    public native int cmdPaletteAvailability();
+    public native String[] cmdPaletteSearch(String query, String[] labels, int[] recent, int available);
+    public native boolean cmdExecuteCommandById(int id);
+    CommandPaletteOverlay commandPaletteOverlay;
+    private PopupWindow commandPalettePopup;
+    private final int[] paletteRecent = new int[10];
+
+    private void showCommandPalette() {
+        if(commandPaletteOverlay!=null) { closeCommandPalette(); return; }
+        closeHelpUI(); dismissCategoryPopup();
+        if(searchToolbar!=null && searchToolbar.getVisibility()==View.VISIBLE) resetToolbarToMainInternal();
+        mainHandler.removeCallbacks(hideToolbarRunnable);
+        isToolbarRequestedByTap=false;
+        isKeyboardOpen=false;
+        if(toolbarPopup!=null) toolbarPopup.dismiss();
+        finishComposingTextNative();
+        commandPaletteOverlay=new CommandPaletteOverlay(this,sysGutterBgColor,sysTextColor,sysAccentColor,paletteRecent);
+        // NativeActivity owns the window surface for Vulkan; ordinary content
+        // views cannot composite over it. Use an attached native panel, as the
+        // existing floating toolbar does, without a Dialog, Activity or WebView.
+        commandPalettePopup=new PopupWindow(commandPaletteOverlay,ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,true);
+        commandPalettePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        commandPalettePopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+        commandPalettePopup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        commandPalettePopup.setOnDismissListener(() -> {
+            commandPalettePopup=null;
+            commandPaletteOverlay=null;
+            if(imeView!=null) imeView.requestFocus();
+        });
+        commandPalettePopup.showAtLocation(rootView,Gravity.TOP|Gravity.LEFT,0,0);
+    }
+    void closeCommandPalette() {
+        if(commandPalettePopup!=null) commandPalettePopup.dismiss();
+    }
+    void executePaletteCommand(int id,int line) {
+        switch(id) {
+        case 1: actionNewDocument(); break;
+        case 2: actionOpenDocument(); break;
+        case 3: actionSaveDocument(null); break;
+        case 4: actionSaveAsDocument(null); break;
+        case 5: cmdUndo(); break;
+        case 6: cmdRedo(); break;
+        case 7: actionCut(); break;
+        case 8: actionCopy(); break;
+        case 9: actionPaste(); break;
+        case 10: cmdSelectAll(); break;
+        case 11: openSearchUI(false); break;
+        case 12: openSearchUI(true); break;
+        case 13: if(line>0) cmdGoToLine(line); else actionGoTo(); break;
+        case 14: actionToggleWordWrap(); break;
+        case 15: toggleLivePreview(); break;
+        case 16: cmdToggleComment(); break;
+        case 17: cmdConvertCase(true); break;
+        case 18: cmdConvertCase(false); break;
+        case 19: case 20: if(!cmdExecuteCommandById(id)) return; break;
+        case 21: cmdZoom(1); break;
+        case 22: cmdZoom(-1); break;
+        case 23: cmdZoom(0); break;
+        case 24: showHelpUI(); break;
+        default: return;
+        }
+        int pos=paletteRecent.length-1;
+        for(int i=0;i<paletteRecent.length;i++) if(paletteRecent[i]==id) { pos=i; break; }
+        for(int i=pos;i>0;i--) paletteRecent[i]=paletteRecent[i-1];
+        paletteRecent[0]=id;
+    }
     static { System.loadLibrary("miu"); }
     private int sysBgColor, sysTextColor, sysGutterBgColor, sysGutterTextColor, sysAccentColor;
     private TextView overlayTitleView;
@@ -408,8 +475,8 @@ public class MainActivity extends NativeActivity {
                 }
             }
             boolean helpVisible = (helpPopup != null && helpPopup.isShowing());
-            boolean currentlyOpen = (imeInsetVisible || isToolbarRequestedByTap) && !helpVisible;
-            if (!helpVisible && toolbarPopup != null && toolbarPopup.isFocusable() && toolbarPopup.isShowing()) {
+            boolean currentlyOpen = (imeInsetVisible || isToolbarRequestedByTap) && !helpVisible && commandPaletteOverlay == null;
+            if (!helpVisible && commandPaletteOverlay == null && toolbarPopup != null && toolbarPopup.isFocusable() && toolbarPopup.isShowing()) {
                 currentlyOpen = true;
                 bottomInset = lastKeyboardHeight;
             }
@@ -1144,6 +1211,9 @@ public class MainActivity extends NativeActivity {
     }
 
     public boolean handleEditorKeyCommand(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_P && (event.isCtrlPressed() || event.isMetaPressed()) && event.isShiftPressed()) {
+            showCommandPalette(); return true;
+        }
         if (helpPopup != null && helpPopup.isShowing()) {
             closeHelpUI();
             if (keyCode == KeyEvent.KEYCODE_F1 || keyCode == KeyEvent.KEYCODE_ESCAPE) return true;
@@ -1276,6 +1346,8 @@ public class MainActivity extends NativeActivity {
     }
 
     @Override public boolean onKeyShortcut(int keyCode, KeyEvent event) {
+        // The native query field owns shortcuts while the palette is open.
+        if (commandPaletteOverlay != null) return super.onKeyShortcut(keyCode, event);
         if (handleEditorKeyCommand(keyCode, event)) return true;
         return super.onKeyShortcut(keyCode, event);
     }
@@ -1981,6 +2053,15 @@ public class MainActivity extends NativeActivity {
         return btn;
     }
 
+    private View createPaletteToolbarButton() {
+        TextView button=new TextView(this);
+        button.setText(">_"); button.setTextColor(sysTextColor); button.setTextSize(14);
+        button.setGravity(Gravity.CENTER); button.setContentDescription(getString(R.string.palette_title));
+        int padding=Math.round(10*getResources().getDisplayMetrics().density);
+        button.setPadding(padding,0,padding,0); applyCategoryBtnBackground(button,false);
+        button.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        button.setOnClickListener(v -> showCommandPalette()); return button;
+    }
     private void setupToolbarPopup() {
         float density = getResources().getDisplayMetrics().density;
         LinearLayout rootContainer = new LinearLayout(this);
@@ -2015,6 +2096,7 @@ public class MainActivity extends NativeActivity {
         buttonStack.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx));
 
         View[] barItems = new View[] {
+            createPaletteToolbarButton(),
             createCategoryToolbarButton(getStringResourceByName("toolbar_cat_file"), ToolbarIconDrawable.ICON_FILE, 0),
             createCategoryToolbarButton(getStringResourceByName("toolbar_cat_edit"), ToolbarIconDrawable.ICON_EDIT, 1),
             createCategoryToolbarButton(getStringResourceByName("toolbar_find"), ToolbarIconDrawable.ICON_FIND, 2),
@@ -2252,6 +2334,7 @@ public class MainActivity extends NativeActivity {
         Runnable requestFocusTask = new Runnable() {
             int retry = 5;
             @Override public void run() {
+                if(commandPaletteOverlay!=null) return;
                 AppCompatEditText targetField = (wasAlreadyOpen && withReplace) ? replaceField : searchField;
                 targetField.requestFocus();
                 InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -2284,6 +2367,7 @@ public class MainActivity extends NativeActivity {
         Runnable requestFocusTask = new Runnable() {
             int retry = 5;
             @Override public void run() {
+                if(commandPaletteOverlay!=null) { isSwitchingUI=false; return; }
                 imeView.requestFocus();
                 if (!isHardwareKeyboardConnected()) {
                     InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -3322,6 +3406,8 @@ public class MainActivity extends NativeActivity {
     }
     public void showSoftwareKeyboard() {
         runOnUiThread(() -> {
+            // Startup/native callbacks may arrive after the query field took focus.
+            if(commandPaletteOverlay!=null) return;
             if (helpPopup != null && helpPopup.isShowing()) {
                 closeHelpUI();
             }
@@ -3342,6 +3428,7 @@ public class MainActivity extends NativeActivity {
             }
             mainHandler.removeCallbacks(hideToolbarRunnable);
             Runnable ensureToolbarShown = () -> {
+                if(commandPaletteOverlay!=null) return;
                 if (!isKeyboardOpen && isToolbarRequestedByTap && (helpPopup == null || !helpPopup.isShowing()) && !isFinishing() && !isDestroyed()) {
                     int fallbackBottom = lastImeInsetVisible ? lastKeyboardHeight : lastSystemBarsBottomInset;
                     lastKeyboardHeight = fallbackBottom;
@@ -3364,6 +3451,7 @@ public class MainActivity extends NativeActivity {
     }
     public void hideSoftwareKeyboard() {
         runOnUiThread(() -> {
+            if(commandPaletteOverlay!=null) return;
             isToolbarRequestedByTap = false;
             dismissCategoryPopup();
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -3650,6 +3738,7 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        closeCommandPalette();
         openTaskGeneration.incrementAndGet();
         isOpeningDocument = false;
         dismissLoadingDialog();
