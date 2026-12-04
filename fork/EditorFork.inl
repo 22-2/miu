@@ -260,8 +260,11 @@
         removal.afterCursors = result.afterCursors;
         updateDirtyFlag();
     }
-    // Called for WM_IME_REQUEST; other requests keep the default handling.
+    // Called for WM_IME_REQUEST; other requests keep the default handling. Upstream's command
+    // palette does not handle this message, so while it is open the request must not reach
+    // the document behind it.
     LRESULT forkImeRequest(WPARAM wParam, LPARAM lParam) {
+        if (paletteOpen) return DefWindowProc(hwnd, WM_IME_REQUEST, wParam, lParam);
         if (wParam == IMR_RECONVERTSTRING) return forkReconvertString(reinterpret_cast<RECONVERTSTRING*>(lParam));
         if (wParam == IMR_CONFIRMRECONVERTSTRING) return forkConfirmReconvert(reinterpret_cast<const RECONVERTSTRING*>(lParam));
         return DefWindowProc(hwnd, WM_IME_REQUEST, wParam, lParam);
