@@ -137,23 +137,23 @@ def build_and_run_engine_exporter(prefixes: list[str], work_dir: Path) -> dict:
                 f'cl /nologo /bigobj /std:c++20 /EHsc /utf-8 /O2 /I "{inc_dir}" "{cpp_src}" /Fo:"{obj_path}" /Fe:"{exe_path}"\r\n',
                 encoding="utf-8",
             )
-            res = subprocess.run(["cmd.exe", "/c", str(bat_path)], capture_output=True, text=True, timeout=180)
+            res = subprocess.run(["cmd.exe", "/c", str(bat_path)], capture_output=True, text=True, timeout=420)
             if res.returncode != 0:
                 raise RuntimeError(f"MSVC build of export_store_engine.cpp failed:\n{res.stdout}\n{res.stderr}")
         else:
             cxx = shutil.which("g++") or shutil.which("clang++") or "c++"
             res = subprocess.run(
-                [cxx, "-std=c++20", "-O2", f"-I{inc_dir}", str(cpp_src), "-o", str(exe_path)],
+                [cxx, "-std=c++20", "-O1", f"-I{inc_dir}", str(cpp_src), "-o", str(exe_path)],
                 capture_output=True,
                 text=True,
-                timeout=180,
+                timeout=420,
             )
             if res.returncode != 0:
                 raise RuntimeError(f"{cxx} build of export_store_engine.cpp failed:\n{res.stdout}\n{res.stderr}")
 
     # Write binary record bundle for all requested prefixes
     slide_defs = [
-        ("s1", "md", 1, 1),
+        ("s1", "txt", 0, 0),
         ("s2", "md", 0, 1),
         ("s3", "md", 1, 1),
         ("s4", "log", 0, 0),
@@ -288,7 +288,7 @@ class SimpleCDP:
 # HTML / SVG Chrome & Slide Layout Builder
 # ============================================================================
 SLIDE_SPEC_ORDER = [
-    (1, "s1", "README.md", "split"),
+    (1, "s1", "memo.txt", "plain"),
     (2, "s2", "architecture.md", "split"),
     (3, "s3", "math_notes.md", "split"),
     (4, "s4", "access_audit.log", "regex"),
@@ -300,7 +300,68 @@ def _esc(s: str) -> str:
     return html_mod.escape(s, quote=True)
 
 
+def build_frosted_desktop_bg_svg(vw: int, vh: int) -> str:
+    """Subtle pastel silk ribbons on #F2F2F7 behind desktop Slide 1 to showcase frosted-glass translucency."""
+    return f"""
+    <svg class="frosted-bg-svg" viewBox="0 0 {vw} {vh}" width="{vw}" height="{vh}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="ribSky" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.28"/>
+          <stop offset="52%" stop-color="#818CF8" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.26"/>
+        </linearGradient>
+        <linearGradient id="ribWarm" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#C084FC" stop-opacity="0.20"/>
+          <stop offset="52%" stop-color="#F472B6" stop-opacity="0.16"/>
+          <stop offset="100%" stop-color="#FDBA74" stop-opacity="0.20"/>
+        </linearGradient>
+        <linearGradient id="ribAqua" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.18"/>
+          <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.22"/>
+        </linearGradient>
+        <radialGradient id="orbSoft1" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.30"/>
+          <stop offset="100%" stop-color="#93C5FD" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="orbSoft2" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#FBCFE8" stop-opacity="0.26"/>
+          <stop offset="100%" stop-color="#FBCFE8" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="{vw}" height="{vh}" fill="#F2F2F7"/>
+      <circle cx="{int(vw * 0.74)}" cy="{int(vh * 0.48)}" r="{int(vh * 0.40)}" fill="url(#orbSoft1)"/>
+      <circle cx="{int(vw * 0.28)}" cy="{int(vh * 0.70)}" r="{int(vh * 0.36)}" fill="url(#orbSoft2)"/>
+      <path d="M -80 {int(vh * 0.75)}
+               C {int(vw * 0.22)} {int(vh * 0.52)}, {int(vw * 0.48)} {int(vh * 0.84)}, {int(vw * 0.76)} {int(vh * 0.48)}
+               C {int(vw * 0.90)} {int(vh * 0.30)}, {int(vw * 0.98)} {int(vh * 0.30)}, {vw + 90} {int(vh * 0.36)}
+               L {vw + 90} {int(vh * 0.62)}
+               C {int(vw * 0.92)} {int(vh * 0.52)}, {int(vw * 0.80)} {int(vh * 0.70)}, {int(vw * 0.56)} {int(vh * 0.92)}
+               C {int(vw * 0.32)} {int(vh * 1.05)}, {int(vw * 0.12)} {int(vh * 0.88)}, -80 {int(vh * 0.95)} Z"
+            fill="url(#ribSky)"/>
+      <path d="M -70 {int(vh * 0.48)}
+               C {int(vw * 0.18)} {int(vh * 0.36)}, {int(vw * 0.45)} {int(vh * 0.64)}, {int(vw * 0.72)} {int(vh * 0.40)}
+               C {int(vw * 0.88)} {int(vh * 0.26)}, {int(vw * 0.96)} {int(vh * 0.38)}, {vw + 80} {int(vh * 0.27)}
+               L {vw + 80} {int(vh * 0.45)}
+               C {int(vw * 0.90)} {int(vh * 0.54)}, {int(vw * 0.74)} {int(vh * 0.52)}, {int(vw * 0.48)} {int(vh * 0.76)}
+               C {int(vw * 0.24)} {int(vh * 0.85)}, {int(vw * 0.08)} {int(vh * 0.62)}, -70 {int(vh * 0.65)} Z"
+            fill="url(#ribWarm)"/>
+      <path d="M {int(vw * 0.44)} {vh + 40}
+               C {int(vw * 0.58)} {int(vh * 0.72)}, {int(vw * 0.72)} {int(vh * 0.44)}, {vw + 70} {int(vh * 0.48)}
+               L {vw + 70} {int(vh * 0.72)}
+               C {int(vw * 0.82)} {int(vh * 0.68)}, {int(vw * 0.70)} {int(vh * 0.86)}, {int(vw * 0.58)} {vh + 40} Z"
+            fill="url(#ribAqua)"/>
+    </svg>
+    """
+
+
 def decorate_special_lines(lines_html: list, mode: str) -> list:
+    if mode == "plain":
+        out = list(lines_html)
+        for idx in range(len(out) - 1, -1, -1):
+            if out[idx].strip():
+                out[idx] = out[idx] + '<span class="mc-caret"></span>'
+                break
+        return out
     out = []
     first_warn = True
     for lh in lines_html:
@@ -508,7 +569,15 @@ def build_ios_replace_bar_html(ui_strings: dict, repl_val: str) -> str:
     """
 
 
-def build_editor_html(lines_html: list, font_px: float, line_h: float, max_lines: int, start_line: int = 1) -> str:
+def build_editor_html(
+    lines_html: list,
+    font_px: float,
+    line_h: float,
+    max_lines: int,
+    start_line: int = 1,
+    is_rtl: bool = False,
+    extra_cls: str = "",
+) -> str:
     rows = []
     for i, lh in enumerate(lines_html[:max_lines], start=start_line):
         content = lh if lh else "&nbsp;"
@@ -518,7 +587,9 @@ def build_editor_html(lines_html: list, font_px: float, line_h: float, max_lines
             f'<span class="ed-code">{content}</span>'
             f'</div>'
         )
-    return f'<div class="miu-editor" style="font-size:{font_px}px;line-height:{line_h};">{"".join(rows)}</div>'
+    cls_str = f"miu-editor {extra_cls}".strip()
+    dir_attr = ' dir="rtl"' if is_rtl else ""
+    return f'<div class="{cls_str}"{dir_attr} style="font-size:{font_px}px;line-height:{line_h};">{"".join(rows)}</div>'
 
 
 JS_AUTO_FIT = """
@@ -560,7 +631,19 @@ JS_AUTO_FIT = """
       sh.style.transformOrigin = 'top right';
     }
   });
-  document.querySelectorAll('.pane-top, .iphone-card .single-pane .miu-editor, .android-phone-card .single-pane .miu-editor').forEach(box => {
+  document.querySelectorAll('.plain-ed').forEach(ed => {
+    const par = ed.parentElement;
+    if (!par) return;
+    const isTabletFloating = !!ed.closest('.ipad-card, .android-tablet-card');
+    const bottomReserve = isTabletFloating ? 58 : 8;
+    const availH = par.clientHeight - bottomReserve;
+    if (availH > 0 && ed.scrollHeight > availH) {
+      const ratio = Math.max(0.82, availH / ed.scrollHeight);
+      const curFs = parseFloat(getComputedStyle(ed).fontSize);
+      ed.style.fontSize = (Math.floor(curFs * ratio * 10) / 10) + 'px';
+    }
+  });
+  document.querySelectorAll('.pane-top, .iphone-card .single-pane .miu-editor:not(.plain-ed), .android-phone-card .single-pane .miu-editor:not(.plain-ed)').forEach(box => {
     const boxBottom = box.getBoundingClientRect().bottom - 3;
     const lines = Array.from(box.querySelectorAll('.ed-line'));
     let cutFrom = -1;
@@ -606,10 +689,14 @@ def build_slide_html(
     md_css = engine_data["mdThemeCss"]
     lines_decorated = decorate_special_lines(slide["lines"], mode)
     preview_inner = slide["previewHtml"]
-    active_cat = "view" if mode == "split" else ("find" if mode == "regex" else "edit")
+    active_cat = "view" if mode == "split" else ("find" if mode == "regex" else ("edit" if mode == "multicursor" else ""))
     hl_land, hl_port = pack["headlines"][slide_key]
 
     is_rtl = bool(pack.get("rtl", False))
+    plain_rtl = is_rtl and mode == "plain"
+    plain_cls = "plain-ed" if mode == "plain" else ""
+    is_frosted_desktop = (slide_key == "s1" and display_type in ("WINDOWS_DESKTOP", "APP_DESKTOP"))
+    frosted_cls = " frosted-desktop" if is_frosted_desktop else ""
     hl_dir_attr = ' dir="rtl"' if is_rtl else ""
     prev_dir_attr = ' dir="rtl"' if is_rtl else ""
 
@@ -637,9 +724,11 @@ def build_slide_html(
             )
 
         fg_stat = "#F5F5F7" if is_dark else "#1D1D1F"
-        iphone_max_by_key = {"s1": 13, "s2": 11, "s3": 9, "s4": 13, "s5": 26}
+        iphone_max_by_key = {"s1": 22, "s2": 11, "s3": 9, "s4": 13, "s5": 26}
         ed_max = iphone_max_by_key.get(slide_key, 15)
-        ed_html = build_editor_html(lines_decorated, 11, 1.56, ed_max)
+        ed_font = 12.0 if mode == "plain" else 11
+        ed_lh = 1.72 if mode == "plain" else 1.56
+        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, ed_max, is_rtl=plain_rtl, extra_cls=plain_cls)
 
         if mode == "split":
             body_html = f"""
@@ -684,7 +773,10 @@ def build_slide_html(
             + "</span>"
         )
         fg_stat = "#F5F5F7" if is_dark else "#1D1D1F"
-        ed_html = build_editor_html(lines_decorated, 14, 1.66, 28)
+        ed_font = 15.5 if mode == "plain" else 14
+        ed_lh = 1.78 if mode == "plain" else 1.66
+        ed_max = 22 if mode == "plain" else 28
+        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, ed_max, is_rtl=plain_rtl, extra_cls=plain_cls)
 
         if mode == "split":
             body_html = f"""
@@ -759,6 +851,21 @@ def build_slide_html(
               {build_ios_replace_bar_html(ui_strings, pack['repl_val'])}
             </div>
             """
+        elif mode == "plain":
+            ed_left = build_editor_html(
+                lines_decorated[:11], 11.8, 1.72, 11, start_line=1, is_rtl=plain_rtl, extra_cls=plain_cls
+            )
+            ed_right = build_editor_html(
+                lines_decorated[11:], 11.8, 1.72, 10, start_line=12, is_rtl=plain_rtl, extra_cls=plain_cls
+            )
+            left_pane_body = f"""
+            <div class="duo-pane-inner">{ed_left}</div>
+            {build_ios_pill_bar_html(ui_strings, active_cat, compact=True)}
+            """
+            right_pane_body = f"""
+            <div class="duo-pane-inner">{ed_right}</div>
+            <div class="duo-status-foot">{_esc(pack.get('duo_plain_status', 'Ln 17, Col 24  ·  UTF-8  ·  LF'))}</div>
+            """
         else:
             ed_left = build_editor_html(lines_decorated[:13], 11, 1.62, 13, start_line=1)
             ed_right = build_editor_html(lines_decorated[13:], 11, 1.62, 12, start_line=14)
@@ -799,7 +906,10 @@ def build_slide_html(
             + "".join(f'<span class="{"hl-em" if em else "hl-sub"}">{_esc(txt)}</span>' for txt, em in hl_land)
             + "</span>"
         )
-        ed_html = build_editor_html(lines_decorated, 14, 1.66, 26)
+        ed_font = 15.5 if mode == "plain" else 14
+        ed_lh = 1.76 if mode == "plain" else 1.66
+        ed_max = 22 if mode == "plain" else 26
+        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, ed_max, is_rtl=plain_rtl, extra_cls=plain_cls)
 
         if mode == "split":
             body_html = f"""
@@ -822,7 +932,7 @@ def build_slide_html(
             """
 
         device_html = f"""
-        <div class="device-card mac-card {'dark' if is_dark else 'light'}">
+        <div class="device-card mac-card {'dark' if is_dark else 'light'}{frosted_cls}">
           <div class="mac-titlebar">
             <div class="mac-dots">
               <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
@@ -852,10 +962,12 @@ def build_slide_html(
                 for row in hl_port
             )
         fg_stat = "#F5F5F7" if is_dark else "#1D1D1F"
-        aphone_max = {"s1": 13, "s2": 11, "s3": 9, "s4": 12, "s5": 25}
-        ed_font = 10.3 if mode == "split" else 10.8
-        ed_lh = 1.48 if mode == "split" else 1.52
-        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, aphone_max.get(slide_key, 13))
+        aphone_max = {"s1": 22, "s2": 11, "s3": 9, "s4": 12, "s5": 25}
+        ed_font = 11.5 if mode == "plain" else (10.3 if mode == "split" else 10.8)
+        ed_lh = 1.66 if mode == "plain" else (1.48 if mode == "split" else 1.52)
+        ed_html = build_editor_html(
+            lines_decorated, ed_font, ed_lh, aphone_max.get(slide_key, 13), is_rtl=plain_rtl, extra_cls=plain_cls
+        )
 
         if mode == "split":
             body_html = f"""
@@ -900,7 +1012,10 @@ def build_slide_html(
             + "</span>"
         )
         fg_stat = "#F5F5F7" if is_dark else "#1D1D1F"
-        ed_html = build_editor_html(lines_decorated, 13, 1.62, 24)
+        ed_font = 14.5 if mode == "plain" else 13
+        ed_lh = 1.72 if mode == "plain" else 1.62
+        ed_max = 22 if mode == "plain" else 24
+        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, ed_max, is_rtl=plain_rtl, extra_cls=plain_cls)
 
         if mode == "split":
             body_html = f"""
@@ -944,7 +1059,10 @@ def build_slide_html(
             + "".join(f'<span class="{"hl-em" if em else "hl-sub"}">{_esc(txt)}</span>' for txt, em in hl_land)
             + "</span>"
         )
-        ed_html = build_editor_html(lines_decorated, 13.5, 1.62, 24)
+        ed_font = 15.0 if mode == "plain" else 13.5
+        ed_lh = 1.74 if mode == "plain" else 1.62
+        ed_max = 22 if mode == "plain" else 24
+        ed_html = build_editor_html(lines_decorated, ed_font, ed_lh, ed_max, is_rtl=plain_rtl, extra_cls=plain_cls)
         cap_stroke = "#D4D4D8" if is_dark else "#3F3F46"
 
         if mode == "split":
@@ -974,7 +1092,7 @@ def build_slide_html(
             else ""
         )
         device_html = f"""
-        <div class="device-card win-card {'dark' if is_dark else 'light'}">
+        <div class="device-card win-card {'dark' if is_dark else 'light'}{frosted_cls}">
           <div class="win-titlebar">
             <div class="win-tb-left">
               {icon_tag}
@@ -1006,6 +1124,7 @@ def build_slide_html(
         "'Leelawadee UI', 'Noto Sans Devanagari', 'Nirmala UI', 'Segoe UI', 'Noto Sans', monospace"
     )
 
+    frosted_bg_html = build_frosted_desktop_bg_svg(vw, vh) if is_frosted_desktop else ""
     html = f"""<!DOCTYPE html>
 <html lang="{pack['html_lang']}" data-theme="{'dark' if is_dark else 'light'}">
 <head>
@@ -1092,7 +1211,7 @@ def build_slide_html(
   .header-landscape-win .hl-em + .hl-sub,
   .header-landscape-win .hl-sub + .hl-em {{ margin-left: 0.22em; }}
   .headline[dir="rtl"] .hl-em + .hl-sub,
-  .headline[dir="rtl"] .hl-sub + .hl-em {{ margin-left: 0; margin-right: 0.24em; }}
+  .headline[dir="rtl"] .hl-sub + .hl-em {{ margin-left: 0 !important; margin-right: 0.30em !important; display: inline-block; }}
   #__miu_root[dir="rtl"] math {{ direction: ltr; unicode-bidi: isolate; }}
   #__miu_root[dir="rtl"] .pele-diagram {{ direction: ltr; }}
   #__miu_root[dir="rtl"] ul, #__miu_root[dir="rtl"] ol {{ padding-right: 1.8em !important; padding-left: 0 !important; }}
@@ -1444,6 +1563,21 @@ def build_slide_html(
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }}
+  .miu-editor.plain-ed {{
+    padding: 16px 20px 14px 0;
+  }}
+  .miu-editor[dir="rtl"] {{
+    padding: 16px 0 14px 20px;
+  }}
+  .miu-editor[dir="rtl"] .ed-ln {{
+    padding-right: 0;
+    padding-left: 12px;
+    text-align: left;
+  }}
+  .miu-editor[dir="rtl"] .mc-caret {{
+    margin-left: 0;
+    margin-right: 1px;
+  }}
   .ed-line {{
     display: flex;
     align-items: flex-start;
@@ -1548,6 +1682,45 @@ def build_slide_html(
     background: #58A6FF;
     vertical-align: text-bottom;
     margin-left: 0.5px;
+  }}
+  html[data-theme="light"] .mc-caret {{
+    background: #007AFF;
+  }}
+  .frosted-bg-svg {{
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+  }}
+  .stage > .headline,
+  .stage > .device-card {{
+    position: relative;
+    z-index: 1;
+  }}
+  .device-card.frosted-desktop {{
+    background: rgba(255, 255, 255, 0.62) !important;
+    backdrop-filter: blur(28px) saturate(145%);
+    -webkit-backdrop-filter: blur(28px) saturate(145%);
+    border: 1px solid rgba(255, 255, 255, 0.88) !important;
+    border-bottom: none !important;
+    outline: 1px solid rgba(15, 23, 42, 0.07);
+    box-shadow:
+      0 22px 52px rgba(15, 23, 42, 0.08),
+      0 4px 14px rgba(15, 23, 42, 0.04),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }}
+  .device-card.frosted-desktop .win-titlebar {{
+    background: rgba(250, 251, 253, 0.50) !important;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.07) !important;
+  }}
+  .device-card.frosted-desktop .mac-titlebar {{
+    background: rgba(252, 252, 254, 0.48) !important;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.07) !important;
+  }}
+  .device-card.frosted-desktop .ed-ln {{
+    color: #767B85 !important;
   }}
 
   .ios-pillbar-wrap {{
@@ -1859,6 +2032,7 @@ def build_slide_html(
 </head>
 <body data-page-token="{_esc(f'{prefix}_{display_type}_{slide_idx}')}">
   <div class="stage">
+    {frosted_bg_html}
     <div class="headline {header_cls}"{hl_dir_attr}>{headline_html}</div>
     {device_html}
   </div>

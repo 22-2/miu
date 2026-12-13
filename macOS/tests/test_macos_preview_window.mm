@@ -430,15 +430,25 @@ int main(int argc, const char * argv[]) {
         //    (b) Navigation policy must allow both about:blank and macOS 13/14 WebKit applewebdata:// loads on main frame,
         //        while strictly cancelling external, file, javascript, iframe, and link navigations
         auto checkNavPolicy = [](NSString *urlStr, BOOL mainFrame, WKNavigationType navType) -> BOOL {
-            return MiuShouldAllowPreviewNavigation([NSURL URLWithString:urlStr], mainFrame, navType);
+            NSURL *url = [NSURL URLWithString:urlStr];
+            BOOL allowed = MiuShouldAllowPreviewNavigation(url, mainFrame, navType);
+            std::cout << "[NAV_POLICY] input=" << [urlStr UTF8String]
+                      << " resolved=" << (url ? [url.absoluteString UTF8String] : "nil")
+                      << " scheme=" << (url.scheme ? [url.scheme UTF8String] : "nil")
+                      << " mainFrame=" << mainFrame << " type=" << navType
+                      << " allowed=" << allowed << std::endl;
+            return allowed;
         };
         if (!checkNavPolicy(@"about:blank", YES, WKNavigationTypeOther) ||
             !checkNavPolicy(@"about:blank#heading", YES, WKNavigationTypeOther) ||
+            !checkNavPolicy(@"about:blank%23heading", YES, WKNavigationTypeOther) ||
             !checkNavPolicy(@"applewebdata://12345678-abcd-ef01-2345-6789abcdef01", YES, WKNavigationTypeOther)) {
             std::cerr << "[FAIL] MiuShouldAllowPreviewNavigation rejected legitimate about:blank or applewebdata:// HTML load" << std::endl;
             return 1;
         }
-        if (checkNavPolicy(@"https://example.com/", YES, WKNavigationTypeOther) ||
+        if (checkNavPolicy(@"about:blankevil", YES, WKNavigationTypeOther) ||
+            checkNavPolicy(@"about:blank%2523heading", YES, WKNavigationTypeOther) ||
+            checkNavPolicy(@"https://example.com/", YES, WKNavigationTypeOther) ||
             checkNavPolicy(@"http://127.0.0.1:8080/", YES, WKNavigationTypeOther) ||
             checkNavPolicy(@"file:///etc/passwd", YES, WKNavigationTypeOther) ||
             checkNavPolicy(@"javascript:alert(1)", YES, WKNavigationTypeOther) ||
