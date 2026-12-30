@@ -22,6 +22,7 @@ rebase は履歴を書き換えるので、push のたびに force push が必�
   - `WM_CHAR` の先頭での `g_editor.forkHandleChar(...)` の呼び出し（Enter と Backspace 用）
   - `WM_SYSKEYDOWN` と `WM_KEYDOWN` の先頭での `g_editor.forkHandleKey(...)` の呼び出し
   - `WM_ACTIVATEAPP` での `g_editor.forkOnAppDeactivated()` の呼び出し（フォーカスを失ったときの自動保存用）
+  - upstream の `checkFileModification` での `forkAutoReload(...)` の呼び出し（確認なしの再読み込み用）
   - `WM_IME_REQUEST` での `g_editor.forkImeRequest(...)` と、`WM_IME_ENDCOMPOSITION` での `g_editor.forkImeEndComposition()` の呼び出し（再変換用）
   - upstream の `checkUnsavedChanges` の条件に足した `forkIsBlankUntitled()`（空白だけの無題ファイルで保存の確認を出さない）
   - upstream の `moveWordLeft`・`moveWordRight`・`selectWordAt` の先頭での `forkMoveWord` / `forkSelectWordAt` の呼び出し（単語の区切り用）
@@ -87,6 +88,7 @@ Ctrl+← / Ctrl+→、Ctrl+Backspace / Ctrl+Delete、ダブルクリックでの
 |---|---|---|---|
 | `[list]` `blankItemEnter` | `continue` / `outdent` / `remove` | `continue` | 空の項目で Enter を押したとき。`continue` は同じ階層に空の項目を足す。`outdent` は1段戻す（最上位では記号を消す）。`remove` は記号を消す |
 | `[file]` `saveOnFocusLost` | `true` / `false` | `true` | 他のアプリに切り替えたとき、変更があれば保存する（下の「自動保存」） |
+| `[file]` `autoReload` | `true` / `false` | `true` | ほかのアプリがファイルを書き換えたとき、確認なしで読み込み直す（下の「自動再読み込み」） |
 
 - 値の大文字・小文字は区別しません。知らない値や書き間違いは既定値として扱います。
 - 設定を足すときは、`fork/EditorFork.inl` の `ForkSettings` と `forkSettings()`、`forkOpenSettings()` のひな形、この表を合わせて直します。
@@ -99,10 +101,19 @@ Ctrl+← / Ctrl+→、Ctrl+Backspace / Ctrl+Delete、ダブルクリックでの
 次の場合は保存しません。
 
 - 無題のファイル（名前を付けて保存のダイアログが必要になるため）
-- 開いた後に、ほかのアプリでディスク上のファイルが書き換えられた（上書きして消さないため。miu に戻ったときに upstream の「再読み込みしますか」が出ます）
+- 開いた後に、ほかのアプリでディスク上のファイルが書き換えられた（上書きして消さないため。未保存の変更があるので、miu に戻ったときに upstream の「再読み込みしますか」が出ます）
 - 読み取り専用のファイルや、管理者権限がないと書けないファイル（別のアプリで作業中に UAC の確認が出ないようにするため）
 
 upstream v1.0.53 以降、保存しても Undo の履歴は消えません（自動保存でも Ctrl+S でも同じ）。
+
+## 自動再読み込み
+
+開いているファイルをほかのアプリが書き換えたら、確認なしで読み込み直します。カーソルとスクロールの位置は、なるべく保ちます。
+
+- 未保存の変更があるときは、編集を消さないために upstream の「再読み込みしますか」を出します。
+- 書き込みの途中を読まないように、最後の書き込みから 0.5 秒以上たってから読み込みます。確認は2秒ごとなので、反映まで少し間が空きます。
+- 変換中、ドラッグ中、コマンドパレットを開いている間は、終わるまで待ちます。
+- 読み込み直すと、Undo の履歴は消えます（upstream の再読み込みと同じ）。
 
 ## 保存の確認
 

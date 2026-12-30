@@ -275,6 +275,7 @@
     struct ForkSettings {
         forklist::BlankItemEnter blankItemEnter = forklist::BlankItemEnter::Continue;
         bool saveOnFocusLost = true;
+        bool autoReload = true;
     };
     ForkSettings forkSettingsCache;
     FILETIME forkSettingsStamp = {};
@@ -301,6 +302,8 @@
         else if (_wcsicmp(value, L"remove") == 0) s.blankItemEnter = forklist::BlankItemEnter::Remove;
         GetPrivateProfileStringW(L"file", L"saveOnFocusLost", L"true", value, 64, path.c_str());
         s.saveOnFocusLost = _wcsicmp(value, L"false") != 0;
+        GetPrivateProfileStringW(L"file", L"autoReload", L"true", value, 64, path.c_str());
+        s.autoReload = _wcsicmp(value, L"false") != 0;
         forkSettingsCache = s; forkSettingsStamp = info.ftLastWriteTime; forkSettingsFromFile = true;
         return forkSettingsCache;
     }
@@ -325,6 +328,31 @@
         // Since upstream v1.0.53, saveFile keeps the undo history and marks the saved point itself.
         commitPadding();
         saveFile(currentFilePath);
+    }
+
+    // Hooked into upstream's checkFileModification, which runs on activation and every 2 seconds:
+    // reload a file changed by another app without asking. Returns false to let upstream ask,
+    // which it still does when there are unsaved edits to lose. Returns true both when reloaded
+    // and when it is too early to; lastWriteTime is then unchanged, so the next check retries.
+    bool forkAutoReload(const FILETIME& diskTime) {
+        if (isDirty || !forkSettings().autoReload) return false;
+        if (!imeComp.empty() || isDragging || isDragMovePending || isDragMoving || paletteOpen) return true;
+        // Another app may still be writing. Loading a truncated file would lose the caret and
+        // scroll position, so wait until the file has been left alone for a moment.
+        const ULONGLONG kSettleTime = 500 * 10000ULL; // 500 ms in FILETIME units
+        FILETIME nowTime;
+        GetSystemTimeAsFileTime(&nowTime);
+        ULONGLONG now = ((ULONGLONG)nowTime.dwHighDateTime << 32) | nowTime.dwLowDateTime;
+        ULONGLONG written = ((ULONGLONG)diskTime.dwHighDateTime << 32) | diskTime.dwLowDateTime;
+        if (now >= written && now - written < kSettleTime) return true;
+        // openFileFromPath reports a locked file with a dialog, so check first.
+        HANDLE h = CreateFileW(currentFilePath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) return true;
+        CloseHandle(h);
+        isCheckingModification = true;
+        openFileFromPath(currentFilePath);
+        isCheckingModification = false;
+        return true;
     }
 
     // Hooked into upstream's checkUnsavedChanges: an untitled buffer holding only whitespace
@@ -352,6 +380,8 @@
                 "[file]\r\n"
                 "; true = save the file when you switch to another app (named files only)\r\n"
                 "saveOnFocusLost=true\r\n"
+                "; true = reload without asking when another app changes the file (asks only if you have unsaved edits)\r\n"
+                "autoReload=true\r\n"
                 "\r\n"
                 "[list]\r\n"
                 "; Enter on an empty list item:\r\n"
